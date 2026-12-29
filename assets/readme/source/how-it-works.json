@@ -1,0 +1,164 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "How failure-tracker works",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": "how-it-works.html",
+    "repository": {
+      "url": "https://github.com/vimkim/failure-tracker.git",
+      "provider": "github",
+      "revision": "60b1b60004f456586bbdca02f864cdb8a2cc422d"
+    },
+    "legend": {
+      "entries": {
+        "frontend": { "label": "CLI entry" },
+        "backend": { "label": "Store ops" },
+        "database": { "label": "SQLite WAL" },
+        "security": { "label": "Guard & reopen" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "cli", "label": "CLI & Inspect Entry" },
+    { "id": "store", "label": "FailureStore (db.py)" },
+    { "id": "guards", "label": "Guards & Lifecycle", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "record", "label": "1. Record & Dedup", "fromCol": 0, "toCol": 1 },
+    { "id": "work", "label": "2. Lease & Attempt", "fromCol": 2, "toCol": 3, "variant": "emphasis" },
+    { "id": "verify", "label": "3. Resolve & Check", "fromCol": 4, "toCol": 4, "variant": "dashed" }
+  ],
+  "mainPath": [
+    "cli_entry",
+    "record_op",
+    "claim_op",
+    "attempt_resolve",
+    "doctor_check"
+  ],
+  "nodes": [
+    {
+      "id": "cli_entry",
+      "lane": "cli",
+      "col": 0,
+      "type": "frontend",
+      "label": "CLI / just",
+      "sublabel": "record, list, claim, resolve",
+      "sources": [
+        { "path": "src/failure_tracker/cli.py", "line": 36, "end_line": 138 },
+        { "path": "justfile", "line": 10, "end_line": 65 }
+      ]
+    },
+    {
+      "id": "record_op",
+      "lane": "store",
+      "col": 1,
+      "type": "backend",
+      "label": "Record & Dedup",
+      "sublabel": "SHA-256 fingerprint + WAL",
+      "sources": [
+        { "path": "src/failure_tracker/domain.py", "line": 119, "end_line": 127 },
+        { "path": "src/failure_tracker/db.py", "line": 298, "end_line": 455 }
+      ]
+    },
+    {
+      "id": "sqlite_db",
+      "lane": "cli",
+      "col": 1,
+      "type": "database",
+      "label": "SQLite Ledger",
+      "sublabel": "patterns / occurrences / attempts",
+      "sources": [
+        { "path": "src/failure_tracker/db.py", "line": 36, "end_line": 102 },
+        { "path": "src/failure_tracker/domain.py", "line": 130, "end_line": 137 }
+      ]
+    },
+    {
+      "id": "claim_op",
+      "lane": "store",
+      "col": 2,
+      "type": "backend",
+      "label": "Claim Lease",
+      "sublabel": "BEGIN IMMEDIATE + --ttl 30m",
+      "sources": [
+        { "path": "src/failure_tracker/db.py", "line": 259, "end_line": 277 },
+        { "path": "src/failure_tracker/db.py", "line": 548, "end_line": 635 }
+      ]
+    },
+    {
+      "id": "attempt_resolve",
+      "lane": "store",
+      "col": 3,
+      "type": "backend",
+      "label": "Attempt & Resolve",
+      "sublabel": "fix_layer, commit, verify_cmd",
+      "sources": [
+        { "path": "src/failure_tracker/db.py", "line": 637, "end_line": 705 },
+        { "path": "src/failure_tracker/db.py", "line": 707, "end_line": 819 }
+      ]
+    },
+    {
+      "id": "doctor_check",
+      "lane": "store",
+      "col": 4,
+      "type": "database",
+      "label": "Read-Only Doctor",
+      "sublabel": "mode=ro + quick_check + WAL",
+      "sources": [
+        { "path": "src/failure_tracker/db.py", "line": 822, "end_line": 965 }
+      ]
+    },
+    {
+      "id": "auto_reopen",
+      "lane": "guards",
+      "col": 1,
+      "type": "security",
+      "label": "Auto-Reopen",
+      "sublabel": "fixed/verified recurrence -> open",
+      "sources": [
+        { "path": "src/failure_tracker/db.py", "line": 374, "end_line": 420 }
+      ]
+    },
+    {
+      "id": "retry_cap",
+      "lane": "guards",
+      "col": 2,
+      "type": "security",
+      "label": "Retry Cap & Release",
+      "sublabel": "max_failed=2 / release on fail",
+      "sources": [
+        { "path": "src/failure_tracker/db.py", "line": 592, "end_line": 620 },
+        { "path": "src/failure_tracker/db.py", "line": 680, "end_line": 698 }
+      ]
+    }
+  ],
+  "edges": [
+    { "id": "cli-to-record", "from": "cli_entry", "to": "record_op", "label": "record", "variant": "emphasis" },
+    { "id": "record-to-db", "from": "record_op", "to": "sqlite_db", "label": "upsert + append", "variant": "default" },
+    { "id": "record-to-reopen", "from": "record_op", "to": "auto_reopen", "label": "if recurring", "variant": "security", "role": "branch" },
+    { "id": "record-to-claim", "from": "record_op", "to": "claim_op", "label": "open queue", "variant": "emphasis" },
+    { "id": "claim-to-cap", "from": "claim_op", "to": "retry_cap", "label": "failed >= 2", "variant": "security", "role": "error" },
+    { "id": "claim-to-resolve", "from": "claim_op", "to": "attempt_resolve", "label": "active lease", "variant": "emphasis" },
+    { "id": "resolve-to-cap", "from": "attempt_resolve", "to": "retry_cap", "label": "failed/blocked", "variant": "dashed", "role": "branch" },
+    { "id": "resolve-to-doctor", "from": "attempt_resolve", "to": "doctor_check", "label": "verify health", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Fingerprint Deduplication",
+      "items": [
+        "Hashes normalized (repo, ref, kind, key) with SHA-256",
+        "Increments occurrence_count while appending raw evidence"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Concurrency Guards",
+      "items": [
+        "BEGIN IMMEDIATE transactions prevent double-claiming leases",
+        "Reopens fixed_unverified or verified patterns on recurrence"
+      ]
+    }
+  ]
+}

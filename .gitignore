@@ -3,4 +3,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .archify/
+assets/readme/source/*.finalize*.json
+assets/readme/source/*.delivery.json
 .omc/
